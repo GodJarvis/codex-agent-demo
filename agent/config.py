@@ -53,21 +53,15 @@ class GatewayConfig:
 
     @classmethod
     def load(cls) -> "GatewayConfig":
-        headers = {}
-        context = {}
-        for key, name in (("system", "GATEWAY_SYSTEM"), ("operator", "GATEWAY_OPERATOR")):
-            if value := os.getenv(name):
-                context[key] = value
+        system = required("GATEWAY_SYSTEM")
+        headers = {"x-api-key": required("GATEWAY_API_KEY"), "x-system-id": system}
+        context = {"system": system}
+        if operator := os.getenv("GATEWAY_OPERATOR"):
+            context["operator"] = operator
         if belongs := os.getenv("GATEWAY_WEIXIN_BLONGS_ID"):
             context["extra_json"] = {"weixin_blongs_id": int(belongs)}
         if auth_id := os.getenv("GATEWAY_AUTH_ID"):
             headers["auth-id"] = auth_id
-        if api_key := os.getenv("GATEWAY_API_KEY"):
-            system = required("GATEWAY_SYSTEM")
-            context["system"] = system
-            headers.update({"x-api-key": api_key, "x-system-id": system})
-        elif stream_id := os.getenv("GATEWAY_STREAM_ID"):
-            headers.update({"x-system-id": required("GATEWAY_SYSTEM_ID"), "x-stream-id": stream_id})
         url = http_url("GATEWAY_URL")
         if not urlsplit(url).path:
             url += "/ai/v1/toText"
@@ -126,8 +120,7 @@ class Settings:
             f'mcp_servers.business.args={json.dumps([tools_script], ensure_ascii=False)}',
             'mcp_servers.business.required=true',
         ])
-        env = {"CODEX_HOME": str(home), "AGENT_API_KEY": ""}
-        env.update({name: "" for name in ("GATEWAY_CODE", "GATEWAY_API_KEY", "GATEWAY_STREAM_ID")})
+        env = {"CODEX_HOME": str(home), "AGENT_API_KEY": "", "GATEWAY_CODE": "", "GATEWAY_API_KEY": ""}
         if mode in {"chatgpt", "gateway"}:
             env["MODEL_API_KEY"] = ""
         runtime = CodexConfig(

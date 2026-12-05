@@ -43,6 +43,7 @@ class AuthModeTests(unittest.IsolatedAsyncioTestCase):
     def test_gateway_uses_business_code_and_dedicated_history(self):
         os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_CODE="qa-code",
                           GATEWAY_URL="https://gateway.invalid/v1/ai/toText",
+                          GATEWAY_SYSTEM="test-system", GATEWAY_API_KEY="test-key",
                           GATEWAY_WEIXIN_BLONGS_ID="0", GATEWAY_AUTH_ID="123",
                           MODEL_NAME="standard-only", MODEL_API_KEY="standard-key")
         settings = Settings.load()
@@ -55,22 +56,26 @@ class AuthModeTests(unittest.IsolatedAsyncioTestCase):
                       settings.runtime.config_overrides)
         self.assertNotIn("qa-code", repr(settings))
         self.assertEqual(settings.gateway.url, "https://gateway.invalid/v1/ai/toText")
-        self.assertEqual(settings.gateway.headers["auth-id"], "123")
+        self.assertEqual(settings.gateway.headers,
+                         {"x-api-key": "test-key", "x-system-id": "test-system", "auth-id": "123"})
         self.assertEqual(settings.gateway.context["extra_json"]["weixin_blongs_id"], 0)
         os.environ["GATEWAY_MODEL_NAME"] = "test-model"
         self.assertEqual(Settings.load().model, "test-model")
 
-    def test_gateway_stream_auth_uses_configured_system_id(self):
+    def test_gateway_requires_both_system_credentials(self):
         os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_URL="https://gateway.invalid",
-                          GATEWAY_CODE="qa-code", GATEWAY_STREAM_ID="test-stream")
-        with self.assertRaisesRegex(ValueError, "GATEWAY_SYSTEM_ID"):
-            Settings.load()
-        os.environ["GATEWAY_SYSTEM_ID"] = "test-system"
-        self.assertEqual(Settings.load().gateway.headers,
-                         {"x-system-id": "test-system", "x-stream-id": "test-stream"})
+                          GATEWAY_CODE="qa-code", GATEWAY_SYSTEM="test-system", GATEWAY_API_KEY="test-key")
+        for name in ("GATEWAY_SYSTEM", "GATEWAY_API_KEY"):
+            with (
+                self.subTest(name=name),
+                patch.dict(os.environ, {name: " "}),
+                self.assertRaisesRegex(ValueError, name),
+            ):
+                Settings.load()
 
     def test_gateway_domain_uses_to_text_endpoint(self):
-        os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_CODE="qa-code")
+        os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_CODE="qa-code",
+                          GATEWAY_SYSTEM="test-system", GATEWAY_API_KEY="test-key")
         for url in ("https://gateway.invalid", "https://gateway.invalid/"):
             with self.subTest(url=url):
                 os.environ["GATEWAY_URL"] = url

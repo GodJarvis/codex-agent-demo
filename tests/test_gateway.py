@@ -1,5 +1,7 @@
 import json
+import os
 import unittest
+from unittest.mock import patch
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
@@ -13,7 +15,7 @@ class GatewayRelayTests(unittest.IsolatedAsyncioTestCase):
         received = []
 
         async def upstream(request):
-            received.append((dict(request.headers), await request.json()))
+            received.append(({k.lower(): v for k, v in request.headers.items()}, await request.json()))
             result = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
             await result.prepare(request)
             await result.write(b'event: meta\r\ndata: {"status_code":1}\r\n\r\n')
@@ -30,12 +32,14 @@ class GatewayRelayTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/v1/ai/toText", upstream)
         async with TestServer(app) as server, ClientSession() as client:
-            config = GatewayConfig(
-                str(server.make_url("/v1/ai/toText")),
-                "test-code",
-                {"x-api-key": "upstream-key"},
-                {"system": "demo"},
-            )
+            env = {
+                "GATEWAY_URL": str(server.make_url("/v1/ai/toText")),
+                "GATEWAY_CODE": "test-code",
+                "GATEWAY_API_KEY": "upstream-key",
+                "GATEWAY_SYSTEM": "demo",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                config = GatewayConfig.load()
             async with gateway_relay(config) as (url, token):
                 async with client.post(url + "/responses", json={}) as denied:
                     self.assertEqual(denied.status, 401)
@@ -76,8 +80,10 @@ class GatewayRelayTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(received), 1)
         headers, payload = received[0]
-        self.assertNotIn("Authorization", headers)
-        self.assertEqual(headers["x-api-key"], "upstream-key")
+        self.assertNotIn("authorization", headers)
+        self.assertEqual({k: v for k, v in headers.items() if k.startswith("x-") or k == "auth-id"},
+                         {"x-api-key": "upstream-key", "x-system-id": "demo"})
+        self.assertEqual(payload["system"], "demo")
         self.assertEqual(payload["code"], "test-code")
         self.assertEqual(payload["protocol"], "responses")
         self.assertIs(payload["raw_result"], True)

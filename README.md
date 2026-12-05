@@ -70,7 +70,11 @@ GATEWAY_OPERATOR=
 GATEWAY_WEIXIN_BLONGS_ID=
 ```
 
-`GATEWAY_CODE` 填业务调度 code。鉴权参数按上游部署填写。使用系统密钥时，`GATEWAY_API_KEY` 作为 `x-api-key` 请求头，`GATEWAY_SYSTEM` 同时写入请求头 `x-system-id` 和请求体 `system`。沿用旧系统鉴权的部署填写 `GATEWAY_STREAM_ID` 和 `GATEWAY_SYSTEM_ID`，分别传入 `x-stream-id` 和 `x-system-id`。两种方式都可通过 `GATEWAY_AUTH_ID` 指定授权的 `auth-id`，通过 `GATEWAY_OPERATOR` 和 `GATEWAY_WEIXIN_BLONGS_ID` 指定操作人和项目归属。每次上游请求生成独立的 `client_request_id`。可选的 `GATEWAY_MODEL_NAME` 用于指定 Codex 看到的模型名，默认 `gateway`。上游实际使用的模型由 `GATEWAY_CODE` 选定。
+系统鉴权需要两个配置。`GATEWAY_API_KEY` 写入请求头 `x-api-key`，`GATEWAY_SYSTEM` 同时写入请求头 `x-system-id` 和请求体 `system`。缺少任一项时，Agent 在启动时提示对应变量名。
+
+当前测试网关的 toText 接口还要求业务调用身份。`GATEWAY_AUTH_ID` 通过 `auth-id` 请求头指定调用人，`GATEWAY_OPERATOR` 和 `GATEWAY_WEIXIN_BLONGS_ID` 在请求体中指定操作人和项目归属。每次请求会生成独立的 `client_request_id`。
+
+上游按业务调度 code（`GATEWAY_CODE`）选模型。可选的 `GATEWAY_MODEL_NAME` 指定 Codex 看到的模型名，默认 `gateway`。
 
 调用方继续使用 `/v1/chat`。Codex 将 Responses 输入发给容器内仅监听回环地址的适配器，适配器将文本历史和工具调用转换为业务网关的 `prompts`、`tools`，向配置地址发送 `code`、`protocol: "responses"`、`raw_result: true` 和 `stream: true`。即使调用方选择普通 JSON，适配器仍从业务网关读取 SSE，由 Agent 汇总最终回复。业务网关模式支持文本与函数工具，保留 MCP 工具命名空间和调用关联 ID。业务网关的历史字段可承载文本和工具记录，模型内部 reasoning 条目会被略过。
 
