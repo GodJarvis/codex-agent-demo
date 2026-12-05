@@ -28,12 +28,35 @@ class AuthModeTests(unittest.IsolatedAsyncioTestCase):
         gateway = Settings.load()
         self.assertEqual(gateway.provider, "gateway")
         self.assertEqual(gateway.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"])
+        for mode in ("standard", "gateway"):
+            os.environ["CODEX_AUTH_MODE"] = mode
+            self.assertEqual(Settings.load(), gateway)
         os.environ["CODEX_AUTH_MODE"] = "chatgpt"
         subscription = Settings.load()
         self.assertEqual(subscription.provider, "openai")
         self.assertIsNone(subscription.model)
         self.assertEqual(subscription.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"] + "/chatgpt")
         self.assertFalse(any("gateway" in entry for entry in subscription.runtime.config_overrides))
+
+    def test_phoenix_uses_business_code_and_dedicated_history(self):
+        os.environ.update(CODEX_AUTH_MODE="phoenix-gateway", PHOENIX_CODE="qa-code",
+                          PHOENIX_URL="https://gateway.invalid/v1/ai/toText",
+                          PHOENIX_WEIXIN_BLONGS_ID="0", PHOENIX_AUTH_ID="123")
+        settings = Settings.load()
+        self.assertEqual(settings.provider, "phoenix-gateway")
+        self.assertEqual(settings.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"] + "/phoenix-gateway")
+        self.assertEqual(settings.runtime.env["PHOENIX_CODE"], "")
+        self.assertNotIn("qa-code", repr(settings))
+        self.assertEqual(settings.phoenix.url, "https://gateway.invalid/v1/ai/toText")
+        self.assertEqual(settings.phoenix.headers["auth-id"], "123")
+        self.assertEqual(settings.phoenix.context["extra_json"]["weixin_blongs_id"], 0)
+
+    def test_phoenix_domain_uses_to_text_endpoint(self):
+        os.environ.update(CODEX_AUTH_MODE="phoenix-gateway", PHOENIX_CODE="qa-code")
+        for url in ("https://gateway.invalid", "https://gateway.invalid/"):
+            with self.subTest(url=url):
+                os.environ["PHOENIX_URL"] = url
+                self.assertEqual(Settings.load().phoenix.url, "https://gateway.invalid/ai/v1/toText")
 
     async def test_subscription_requires_chatgpt_identity_before_start_or_resume(self):
         os.environ["CODEX_AUTH_MODE"] = "chatgpt"

@@ -1,6 +1,6 @@
 # Codex 通用 Agent
 
-用 Python 把 Codex app-server 封装为一个可部署的 HTTP 服务。客户端向 `POST /v1/chat` 发送任务，FastAPI 通过官方 `openai-codex` SDK 启动本地 app-server。Codex 负责多轮上下文、调用模型与调度工具。部署时可以选择用个人 ChatGPT 订阅登录，或连接自定义 OpenAI Responses 网关。
+用 Python 把 Codex app-server 封装为一个可部署的 HTTP 服务。客户端向 `POST /v1/chat` 发送任务，FastAPI 通过官方 `openai-codex` SDK 启动本地 app-server。Codex 负责多轮上下文、调用模型与调度工具。模型连接支持个人 ChatGPT 订阅、标准 Responses 网关和朱雀业务网关。
 
 例如，用户问“上海现在几点”，模型可以请求 `current_time`。Codex 调用 Python 工具，把实际时间发回模型，客户端收到最终回答。后续提问带上同一个 `thread_id` 即可续聊。
 
@@ -8,16 +8,16 @@
 
 服务器需要 Docker 和 Docker Compose。镜像自带 Python 和配套版本的 Codex 运行时。订阅模式需要容器能访问 OpenAI 的登录和推理服务，网关模式需要能访问指定网关。
 
-1. 首次部署时，在项目目录执行 `install -m 600 .env.example .env`，填好 `AGENT_API_KEY`。已有部署直接编辑原来的 `.env`。新模板选用 `chatgpt`，旧配置省略 `CODEX_AUTH_MODE` 时继续使用 `gateway`。
+1. 首次部署时，在项目目录执行 `install -m 600 .env.example .env`，填好 `AGENT_API_KEY`。已有部署直接编辑原来的 `.env`。新模板选用 `chatgpt`，省略 `CODEX_AUTH_MODE` 时使用 `standard`，旧值 `gateway` 作为兼容别名保留，原会话可继续使用。
 
    | 配置 | 用途 |
    | --- | --- |
-   | `CODEX_AUTH_MODE` | `chatgpt` 使用 ChatGPT 订阅，`gateway` 使用自定义网关 |
+   | `CODEX_AUTH_MODE` | `chatgpt` 使用 ChatGPT 订阅，`standard` 连接标准 Responses 网关，`phoenix-gateway` 通过业务 code 调用朱雀 |
    | `CHATGPT_MODEL` | 订阅模式可选。留空由 Codex 选择默认模型，也可填写账号有权使用的模型 |
-   | `MODEL_BASE_URL` | 网关模式必填。网关 API 前缀，例如 `https://gateway.example.com/v1`。Codex 会追加 `/responses` |
-   | `MODEL_NAME` | 网关模式必填。网关接受的模型 ID 或部署别名 |
-   | `MODEL_API_KEY` | Codex 调用模型网关使用的 Bearer 密钥。免鉴权的内网网关可留空 |
-   | `AGENT_API_KEY` | 两种模式都必填。业务客户端调用本 Agent 使用的独立密钥，可用 `openssl rand -hex 32` 生成 |
+   | `MODEL_BASE_URL` | `standard` 必填。网关 API 前缀，例如 `https://gateway.example.com/v1`。Codex 会追加 `/responses` |
+   | `MODEL_NAME` | `standard` 必填。标准网关接受的模型 ID 或部署别名。朱雀模式下可留空，实际模型由业务 code 选定 |
+   | `MODEL_API_KEY` | 标准网关的 Bearer 密钥。免鉴权的内网网关可留空 |
+   | `AGENT_API_KEY` | 所有模式都必填。业务客户端调用本 Agent 使用的独立密钥，可用 `openssl rand -hex 32` 生成 |
    | `AGENT_INSTRUCTIONS` | 可选的助手角色与业务指令，留空使用通用助手指令 |
    | `AGENT_PORT` | 可选的宿主机监听端口，默认 8000 |
 
@@ -28,7 +28,7 @@
    curl -fsS http://127.0.0.1:8000/healthz
    ```
 
-   `/healthz` 返回 `{"status":"ok"}` 表示 HTTP 服务就绪。修改 `.env` 后执行 `docker compose up -d` 使新配置生效。
+   `/healthz` 返回 `{"status":"ok"}` 表示 HTTP 服务就绪。只改 `.env` 时执行 `docker compose up -d`。升级源码或依赖后执行 `docker compose up -d --build agent`。如果启动日志仍提示 `CODEX_AUTH_MODE 必须是 chatgpt 或 gateway`，说明容器仍在使用旧版代码，需要用包含新模式的源码重建镜像。
 
 3. **使用 Plus 订阅时**，在个人 ChatGPT 账号的安全设置中启用设备码登录，在云服务器上执行以下命令。
 
@@ -55,6 +55,25 @@
    }
    ```
 
+## 朱雀网关配置
+
+在 `.env` 中设置以下参数。`PHOENIX_URL` 可以填域名或完整的 toText 地址。只填域名时会自动追加测试网关使用的 `/ai/v1/toText`。其他部署如使用 `/v1/ai/toText`，直接填写对应 URL。
+
+```dotenv
+CODEX_AUTH_MODE=phoenix-gateway
+PHOENIX_URL=https://gateway.example.com/ai/v1/toText
+PHOENIX_CODE=
+PHOENIX_API_KEY=
+PHOENIX_SYSTEM=
+PHOENIX_AUTH_ID=
+PHOENIX_OPERATOR=
+PHOENIX_WEIXIN_BLONGS_ID=
+```
+
+`PHOENIX_CODE` 填业务调度 code。测试域名还校验系统密钥和操作人。使用系统密钥时，`PHOENIX_API_KEY` 作为 `x-api-key` 请求头，`PHOENIX_SYSTEM` 同时写入请求头 `x-system-id` 和请求体 `system`。沿用旧系统鉴权的部署可以改填 `PHOENIX_STREAM_ID`，由适配器设置旧协议的两个系统头。两种方式都可通过 `PHOENIX_AUTH_ID` 指定授权的 `auth-id`，通过 `PHOENIX_OPERATOR` 和 `PHOENIX_WEIXIN_BLONGS_ID` 指定操作人和项目归属。每次上游请求生成独立的 `client_request_id`。
+
+调用方继续使用 `/v1/chat`。Codex 将 Responses 输入发给容器内仅监听回环地址的适配器，适配器将文本历史和工具调用转换为朱雀的 `prompts`、`tools`，向配置地址发送 `code`、`protocol: "responses"`、`raw_result: true` 和 `stream: true`。即使调用方选择普通 JSON，适配器仍从朱雀读取 SSE，由 Agent 汇总最终回复。朱雀模式支持文本与函数工具，保留 MCP 工具命名空间和调用关联 ID。朱雀的历史字段可承载文本和工具记录，模型内部 reasoning 条目会被略过。
+
 ## 发送任务与续聊
 
 在调用方设置 `AGENT_API_KEY` 为访问密钥。也可以打开服务的 `/docs` 页面，点击 **Authorize** 后直接测试接口。
@@ -77,7 +96,7 @@ curl -N http://127.0.0.1:8000/v1/chat \
 
 ## 模型与工具
 
-- 网关需要支持 `POST /responses` 的 SSE 输出。使用内置业务工具时，网关和模型还需支持带 `namespace` 的函数声明、函数调用及 `function_call_output` 回传。换模型时修改 `MODEL_BASE_URL`、`MODEL_NAME` 和对应密钥即可。
+- 标准网关需要支持 `POST /responses` 的 SSE 输出。使用内置业务工具时，网关和模型还需支持带 `namespace` 的函数声明、函数调用及 `function_call_output` 回传。换模型时修改 `MODEL_BASE_URL`、`MODEL_NAME` 和对应密钥即可。
 - 在 `agent/business_tools.py` 中添加带类型注解、用途说明和 `@server.tool()` 的 Python 函数，重新构建镜像即可扩展业务能力。现有 `current_time` 是可运行的参考。Codex 通过 stdio 连接工具进程，工具无需单独发布端口。
 - 云部署默认使用只读沙箱，关闭 Shell 工具。业务动作由注册的 MCP 工具执行。部署时保持一个服务实例、一个 Uvicorn worker，适用于共用一个访问密钥的受信任业务方。
 
@@ -85,7 +104,7 @@ curl -N http://127.0.0.1:8000/v1/chat \
 
 | 现象 | 行为与处理 |
 | --- | --- |
-| 容器重建后继续对话 | 保留 `agent-data` 卷和 Compose 项目名，在原模式下使用同一 `thread_id` 续聊。两种模式各自保存会话，切换模式时新建会话，切回后可继续使用原 ID |
+| 容器重建后继续对话 | 保留 `agent-data` 卷和 Compose 项目名，在原模式下使用同一 `thread_id` 续聊。各模式独立保存会话，切换模式时新建会话，切回后可继续使用原 ID |
 | HTTP 401 | 检查客户端的 `Authorization: Bearer ...` 与服务的 `AGENT_API_KEY` |
 | HTTP 404 | 服务未找到指定会话，核对 ID 和使用的数据卷 |
 | HTTP 409 / 429 | 同一会话一次执行一轮，服务最多并行执行 4 轮。等上一轮完成或按 `Retry-After` 稍后重试 |

@@ -2,3 +2,4 @@ fastapi==0.165.1
 uvicorn==0.55.0
 openai-codex==0.174.0
 mcp==2.3.0
+aiohttp==3.14.5

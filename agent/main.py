@@ -4,13 +4,21 @@ import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from openai_codex import ApprovalMode, AsyncCodex, AsyncTurnHandle, CodexError, JsonRpcError, Sandbox
+from openai_codex import (
+    ApprovalMode,
+    AsyncCodex,
+    AsyncTurnHandle,
+    CodexError,
+    JsonRpcError,
+    Sandbox,
+)
 from openai_codex.models import (
     AgentMessageDeltaNotification,
     ItemCompletedNotification,
@@ -20,6 +28,7 @@ from openai_codex.models import (
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .config import Settings
+from .phoenix import phoenix_relay
 
 logger = logging.getLogger("uvicorn.error")
 bearer = HTTPBearer(auto_error=False)
@@ -29,9 +38,20 @@ MAX_ACTIVE_TURNS = 4
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.settings = Settings.load()
-    app.state.active = set()
-    yield
+    settings = Settings.load()
+    async with AsyncExitStack() as resources:
+        if settings.phoenix:
+            url, token = await resources.enter_async_context(phoenix_relay(settings.phoenix))
+            runtime = replace(
+                settings.runtime,
+                env={**(settings.runtime.env or {}), "CODEX_PHOENIX_RELAY_TOKEN": token},
+                config_overrides=(*settings.runtime.config_overrides,
+                                  f'model_providers.phoenix-gateway.base_url="{url}"'),
+            )
+            settings = replace(settings, runtime=runtime)
+        app.state.settings = settings
+        app.state.active = set()
+        yield
 
 
 app = FastAPI(title="Codex Agent", lifespan=lifespan)
