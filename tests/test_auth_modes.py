@@ -23,14 +23,16 @@ class AuthModeTests(unittest.IsolatedAsyncioTestCase):
         }
         self.enterContext(patch.dict(os.environ, self.env, clear=True))
 
-    def test_existing_gateway_keeps_its_session_directory(self):
+    def test_standard_is_default_and_keeps_its_session_directory(self):
         os.environ.update(MODEL_BASE_URL="http://gateway.invalid/v1", MODEL_NAME="legacy")
-        gateway = Settings.load()
-        self.assertEqual(gateway.provider, "gateway")
-        self.assertEqual(gateway.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"])
-        for mode in ("standard", "gateway"):
-            os.environ["CODEX_AUTH_MODE"] = mode
-            self.assertEqual(Settings.load(), gateway)
+        standard = Settings.load()
+        self.assertEqual(standard.provider, "standard")
+        self.assertIsNone(standard.gateway)
+        self.assertEqual(standard.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"])
+        os.environ["CODEX_AUTH_MODE"] = "standard"
+        self.assertEqual(Settings.load(), standard)
+
+    def test_subscription_uses_its_own_provider_and_history(self):
         os.environ["CODEX_AUTH_MODE"] = "chatgpt"
         subscription = Settings.load()
         self.assertEqual(subscription.provider, "openai")
@@ -38,25 +40,41 @@ class AuthModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(subscription.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"] + "/chatgpt")
         self.assertFalse(any("gateway" in entry for entry in subscription.runtime.config_overrides))
 
-    def test_phoenix_uses_business_code_and_dedicated_history(self):
-        os.environ.update(CODEX_AUTH_MODE="phoenix-gateway", PHOENIX_CODE="qa-code",
-                          PHOENIX_URL="https://gateway.invalid/v1/ai/toText",
-                          PHOENIX_WEIXIN_BLONGS_ID="0", PHOENIX_AUTH_ID="123")
+    def test_gateway_uses_business_code_and_dedicated_history(self):
+        os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_CODE="qa-code",
+                          GATEWAY_URL="https://gateway.invalid/v1/ai/toText",
+                          GATEWAY_WEIXIN_BLONGS_ID="0", GATEWAY_AUTH_ID="123",
+                          MODEL_NAME="standard-only", MODEL_API_KEY="standard-key")
         settings = Settings.load()
-        self.assertEqual(settings.provider, "phoenix-gateway")
-        self.assertEqual(settings.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"] + "/phoenix-gateway")
-        self.assertEqual(settings.runtime.env["PHOENIX_CODE"], "")
+        self.assertEqual(settings.provider, "gateway")
+        self.assertEqual(settings.model, "gateway")
+        self.assertEqual(settings.runtime.env["CODEX_HOME"], self.env["CODEX_HOME"] + "/gateway")
+        self.assertEqual(settings.runtime.env["GATEWAY_CODE"], "")
+        self.assertEqual(settings.runtime.env["MODEL_API_KEY"], "")
+        self.assertIn('model_providers.gateway.env_key="GATEWAY_RELAY_TOKEN"',
+                      settings.runtime.config_overrides)
         self.assertNotIn("qa-code", repr(settings))
-        self.assertEqual(settings.phoenix.url, "https://gateway.invalid/v1/ai/toText")
-        self.assertEqual(settings.phoenix.headers["auth-id"], "123")
-        self.assertEqual(settings.phoenix.context["extra_json"]["weixin_blongs_id"], 0)
+        self.assertEqual(settings.gateway.url, "https://gateway.invalid/v1/ai/toText")
+        self.assertEqual(settings.gateway.headers["auth-id"], "123")
+        self.assertEqual(settings.gateway.context["extra_json"]["weixin_blongs_id"], 0)
+        os.environ["GATEWAY_MODEL_NAME"] = "test-model"
+        self.assertEqual(Settings.load().model, "test-model")
 
-    def test_phoenix_domain_uses_to_text_endpoint(self):
-        os.environ.update(CODEX_AUTH_MODE="phoenix-gateway", PHOENIX_CODE="qa-code")
+    def test_gateway_stream_auth_uses_configured_system_id(self):
+        os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_URL="https://gateway.invalid",
+                          GATEWAY_CODE="qa-code", GATEWAY_STREAM_ID="test-stream")
+        with self.assertRaisesRegex(ValueError, "GATEWAY_SYSTEM_ID"):
+            Settings.load()
+        os.environ["GATEWAY_SYSTEM_ID"] = "test-system"
+        self.assertEqual(Settings.load().gateway.headers,
+                         {"x-system-id": "test-system", "x-stream-id": "test-stream"})
+
+    def test_gateway_domain_uses_to_text_endpoint(self):
+        os.environ.update(CODEX_AUTH_MODE="gateway", GATEWAY_CODE="qa-code")
         for url in ("https://gateway.invalid", "https://gateway.invalid/"):
             with self.subTest(url=url):
-                os.environ["PHOENIX_URL"] = url
-                self.assertEqual(Settings.load().phoenix.url, "https://gateway.invalid/ai/v1/toText")
+                os.environ["GATEWAY_URL"] = url
+                self.assertEqual(Settings.load().gateway.url, "https://gateway.invalid/ai/v1/toText")
 
     async def test_subscription_requires_chatgpt_identity_before_start_or_resume(self):
         os.environ["CODEX_AUTH_MODE"] = "chatgpt"

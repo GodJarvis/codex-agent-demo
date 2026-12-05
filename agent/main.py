@@ -28,7 +28,7 @@ from openai_codex.models import (
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .config import Settings
-from .phoenix import phoenix_relay
+from .gateway import gateway_relay
 
 logger = logging.getLogger("uvicorn.error")
 bearer = HTTPBearer(auto_error=False)
@@ -40,13 +40,13 @@ MAX_ACTIVE_TURNS = 4
 async def lifespan(app: FastAPI):
     settings = Settings.load()
     async with AsyncExitStack() as resources:
-        if settings.phoenix:
-            url, token = await resources.enter_async_context(phoenix_relay(settings.phoenix))
+        if settings.gateway:
+            url, token = await resources.enter_async_context(gateway_relay(settings.gateway))
             runtime = replace(
                 settings.runtime,
-                env={**(settings.runtime.env or {}), "CODEX_PHOENIX_RELAY_TOKEN": token},
+                env={**(settings.runtime.env or {}), "GATEWAY_RELAY_TOKEN": token},
                 config_overrides=(*settings.runtime.config_overrides,
-                                  f'model_providers.phoenix-gateway.base_url="{url}"'),
+                                  f'model_providers.gateway.base_url="{url}"'),
             )
             settings = replace(settings, runtime=runtime)
         app.state.settings = settings

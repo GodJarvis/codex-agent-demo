@@ -4,11 +4,11 @@ import unittest
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 
-from agent.config import PhoenixConfig
-from agent.phoenix import phoenix_relay
+from agent.config import GatewayConfig
+from agent.gateway import gateway_relay
 
 
-class PhoenixRelayTests(unittest.IsolatedAsyncioTestCase):
+class GatewayRelayTests(unittest.IsolatedAsyncioTestCase):
     async def test_translates_tool_history_and_restores_namespace_in_sse(self):
         received = []
 
@@ -30,13 +30,13 @@ class PhoenixRelayTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/v1/ai/toText", upstream)
         async with TestServer(app) as server, ClientSession() as client:
-            config = PhoenixConfig(
+            config = GatewayConfig(
                 str(server.make_url("/v1/ai/toText")),
                 "test-code",
                 {"x-api-key": "upstream-key"},
                 {"system": "demo"},
             )
-            async with phoenix_relay(config) as (url, token):
+            async with gateway_relay(config) as (url, token):
                 async with client.post(url + "/responses", json={}) as denied:
                     self.assertEqual(denied.status, 401)
                 body = {
@@ -99,9 +99,9 @@ class PhoenixRelayTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/ai/v1/toText", rejected)
         async with TestServer(app) as server, ClientSession() as client:
-            config = PhoenixConfig(str(server.make_url("/ai/v1/toText")), "test", {}, {})
+            config = GatewayConfig(str(server.make_url("/ai/v1/toText")), "test", {}, {})
             async with (
-                phoenix_relay(config) as (url, token),
+                gateway_relay(config) as (url, token),
                 client.post(
                     url + "/responses",
                     json={"input": "hello"},

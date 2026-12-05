@@ -1,4 +1,4 @@
-"""在进程内把 Codex Responses 请求适配为朱雀 toText 业务请求。"""
+"""将 Codex Responses 请求转为业务网关的 toText 请求。"""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ from uuid import uuid4
 import aiohttp
 from aiohttp import web
 
-from .config import PhoenixConfig
+from .config import GatewayConfig
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -31,7 +31,7 @@ def text_content(content: str | list) -> str:
     if not isinstance(content, list) or any(
         part.get("type") not in {"input_text", "output_text", "text"} for part in content
     ):
-        raise ValueError("朱雀文本接口当前仅支持文本内容")
+        raise ValueError("业务网关文本接口当前仅支持文本内容")
     return "".join(part["text"] for part in content)
 
 
@@ -74,11 +74,11 @@ def to_prompts(body: dict) -> list[dict]:
                 }
             )
         elif kind != "reasoning":
-            raise ValueError(f"朱雀文本接口不支持 input 类型 {kind}")
+            raise ValueError(f"业务网关文本接口不支持 input 类型 {kind}")
     return prompts
 
 
-def to_phoenix(body: dict, config: PhoenixConfig) -> tuple[dict, dict]:
+def gateway_payload(body: dict, config: GatewayConfig) -> tuple[dict, dict]:
     payload = {
         **config.context,
         "code": config.code,
@@ -96,10 +96,10 @@ def to_phoenix(body: dict, config: PhoenixConfig) -> tuple[dict, dict]:
         namespace = group["name"] if group["type"] == "namespace" else None
         for tool in group["tools"] if namespace else [group]:
             if tool["type"] != "function":
-                raise ValueError(f"朱雀文本接口不支持工具类型 {tool['type']}")
+                raise ValueError(f"业务网关文本接口不支持工具类型 {tool['type']}")
             name = function_name(tool["name"], namespace)
             if name in names:
-                raise ValueError("朱雀工具名重复")
+                raise ValueError("业务网关工具名重复")
             names.add(name)
             if namespace:
                 aliases[name] = (namespace, tool["name"])
@@ -140,10 +140,10 @@ def adapt_event(event: str, data: str, aliases: dict) -> bytes:
         or value.get("type") == "error"
         or value.get("status_code") not in (1, None)
     ):
-        return sse({"type": "error", "code": "phoenix_error", "message": "朱雀网关返回流式错误"})
+        return sse({"type": "error", "code": "gateway_error", "message": "业务网关返回流式错误"})
     if not value.get("type", "").startswith("response."):
         return b""
-    # Codex 按 namespace 和 name 查找 MCP 工具，朱雀只接受扁平函数名称。
+    # Codex 按 namespace 和 name 查找 MCP 工具，业务网关只接受扁平函数名称。
     items = [value, value.get("item", {}), *(value.get("response") or {}).get("output", [])]
     for item in items:
         kind = item.get("type", "")
@@ -172,7 +172,7 @@ async def events(content: aiohttp.StreamReader, aliases: dict) -> AsyncIterator[
 
 
 @asynccontextmanager
-async def phoenix_relay(config: PhoenixConfig):
+async def gateway_relay(config: GatewayConfig):
     token = secrets.token_urlsafe(32)
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=300, sock_connect=10),
@@ -184,7 +184,7 @@ async def phoenix_relay(config: PhoenixConfig):
             if not secrets.compare_digest(auth.encode(), f"Bearer {token}".encode()):
                 raise web.HTTPUnauthorized()
             try:
-                payload, aliases = to_phoenix(await request.json(), config)
+                payload, aliases = gateway_payload(await request.json(), config)
             except (KeyError, ValueError, TypeError, AttributeError) as exc:
                 raise web.HTTPBadRequest(text="无法转换 Codex 输入或工具定义") from exc
 
@@ -198,26 +198,26 @@ async def phoenix_relay(config: PhoenixConfig):
                     read_bufsize=4 * 1024 * 1024,
                 ) as upstream:
                     if upstream.status != 200 or upstream.content_type != "text/event-stream":
-                        # 朱雀鉴权和业务错误也可能使用 HTTP 200 + JSON 信封。
+                        # 业务网关鉴权和业务错误也可能使用 HTTP 200 + JSON 信封。
                         logger.warning(
-                            "朱雀请求失败 http=%s content_type=%s client_request_id=%s",
+                            "业务网关请求失败 http=%s content_type=%s client_request_id=%s",
                             upstream.status,
                             upstream.content_type,
                             payload["client_request_id"],
                         )
-                        raise web.HTTPBadGateway(text="朱雀未返回 Responses 事件流")
+                        raise web.HTTPBadGateway(text="业务网关未返回 Responses 事件流")
                     await downstream.prepare(request)
                     async for frame in events(upstream.content, aliases):
                         await downstream.write(frame)
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError):
                 if not downstream.prepared:
-                    raise web.HTTPBadGateway(text="无法连接朱雀网关") from None
+                    raise web.HTTPBadGateway(text="无法连接业务网关") from None
                 await downstream.write(
                     sse(
                         {
                             "type": "error",
-                            "code": "phoenix_stream_error",
-                            "message": "朱雀事件流中断",
+                            "code": "gateway_stream_error",
+                            "message": "业务网关事件流中断",
                         }
                     )
                 )

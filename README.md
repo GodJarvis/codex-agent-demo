@@ -1,6 +1,6 @@
 # Codex 通用 Agent
 
-用 Python 把 Codex app-server 封装为一个可部署的 HTTP 服务。客户端向 `POST /v1/chat` 发送任务，FastAPI 通过官方 `openai-codex` SDK 启动本地 app-server。Codex 负责多轮上下文、调用模型与调度工具。模型连接支持个人 ChatGPT 订阅、标准 Responses 网关和朱雀业务网关。
+用 Python 把 Codex app-server 封装为一个可部署的 HTTP 服务。客户端向 `POST /v1/chat` 发送任务，FastAPI 通过官方 `openai-codex` SDK 启动本地 app-server。Codex 负责多轮上下文、调用模型与调度工具。模型连接支持个人 ChatGPT 订阅、标准 Responses 网关和业务网关。
 
 例如，用户问“上海现在几点”，模型可以请求 `current_time`。Codex 调用 Python 工具，把实际时间发回模型，客户端收到最终回答。后续提问带上同一个 `thread_id` 即可续聊。
 
@@ -8,14 +8,14 @@
 
 服务器需要 Docker 和 Docker Compose。镜像自带 Python 和配套版本的 Codex 运行时。订阅模式需要容器能访问 OpenAI 的登录和推理服务，网关模式需要能访问指定网关。
 
-1. 首次部署时，在项目目录执行 `install -m 600 .env.example .env`，填好 `AGENT_API_KEY`。已有部署直接编辑原来的 `.env`。新模板选用 `chatgpt`，省略 `CODEX_AUTH_MODE` 时使用 `standard`，旧值 `gateway` 作为兼容别名保留，原会话可继续使用。
+1. 首次部署时，在项目目录执行 `install -m 600 .env.example .env`，填好 `AGENT_API_KEY`。新模板选用 `chatgpt`，省略 `CODEX_AUTH_MODE` 时使用 `standard`。从旧版升级的网关部署，请先按下方「旧版网关升级」迁移配置和会话。
 
    | 配置 | 用途 |
    | --- | --- |
-   | `CODEX_AUTH_MODE` | `chatgpt` 使用 ChatGPT 订阅，`standard` 连接标准 Responses 网关，`phoenix-gateway` 通过业务 code 调用朱雀 |
+   | `CODEX_AUTH_MODE` | `chatgpt` 使用 ChatGPT 订阅，`standard` 连接标准 Responses 网关，`gateway` 通过业务 code 调用 toText 接口 |
    | `CHATGPT_MODEL` | 订阅模式可选。留空由 Codex 选择默认模型，也可填写账号有权使用的模型 |
    | `MODEL_BASE_URL` | `standard` 必填。网关 API 前缀，例如 `https://gateway.example.com/v1`。Codex 会追加 `/responses` |
-   | `MODEL_NAME` | `standard` 必填。标准网关接受的模型 ID 或部署别名。朱雀模式下可留空，实际模型由业务 code 选定 |
+   | `MODEL_NAME` | `standard` 必填。标准网关接受的模型 ID 或部署别名 |
    | `MODEL_API_KEY` | 标准网关的 Bearer 密钥。免鉴权的内网网关可留空 |
    | `AGENT_API_KEY` | 所有模式都必填。业务客户端调用本 Agent 使用的独立密钥，可用 `openssl rand -hex 32` 生成 |
    | `AGENT_INSTRUCTIONS` | 可选的助手角色与业务指令，留空使用通用助手指令 |
@@ -55,24 +55,24 @@
    }
    ```
 
-## 朱雀网关配置
+## 业务网关配置
 
-在 `.env` 中设置以下参数。`PHOENIX_URL` 可以填域名或完整的 toText 地址。只填域名时会自动追加测试网关使用的 `/ai/v1/toText`。其他部署如使用 `/v1/ai/toText`，直接填写对应 URL。
+在 `.env` 中设置以下参数。`GATEWAY_URL` 可以填域名或完整的 toText 地址。只填域名时会自动追加 `/ai/v1/toText`。其他部署如使用 `/v1/ai/toText`，直接填写对应 URL。
 
 ```dotenv
-CODEX_AUTH_MODE=phoenix-gateway
-PHOENIX_URL=https://gateway.example.com/ai/v1/toText
-PHOENIX_CODE=
-PHOENIX_API_KEY=
-PHOENIX_SYSTEM=
-PHOENIX_AUTH_ID=
-PHOENIX_OPERATOR=
-PHOENIX_WEIXIN_BLONGS_ID=
+CODEX_AUTH_MODE=gateway
+GATEWAY_URL=https://gateway.example.com/ai/v1/toText
+GATEWAY_CODE=
+GATEWAY_API_KEY=
+GATEWAY_SYSTEM=
+GATEWAY_AUTH_ID=
+GATEWAY_OPERATOR=
+GATEWAY_WEIXIN_BLONGS_ID=
 ```
 
-`PHOENIX_CODE` 填业务调度 code。测试域名还校验系统密钥和操作人。使用系统密钥时，`PHOENIX_API_KEY` 作为 `x-api-key` 请求头，`PHOENIX_SYSTEM` 同时写入请求头 `x-system-id` 和请求体 `system`。沿用旧系统鉴权的部署可以改填 `PHOENIX_STREAM_ID`，由适配器设置旧协议的两个系统头。两种方式都可通过 `PHOENIX_AUTH_ID` 指定授权的 `auth-id`，通过 `PHOENIX_OPERATOR` 和 `PHOENIX_WEIXIN_BLONGS_ID` 指定操作人和项目归属。每次上游请求生成独立的 `client_request_id`。
+`GATEWAY_CODE` 填业务调度 code。鉴权参数按上游部署填写。使用系统密钥时，`GATEWAY_API_KEY` 作为 `x-api-key` 请求头，`GATEWAY_SYSTEM` 同时写入请求头 `x-system-id` 和请求体 `system`。沿用旧系统鉴权的部署填写 `GATEWAY_STREAM_ID` 和 `GATEWAY_SYSTEM_ID`，分别传入 `x-stream-id` 和 `x-system-id`。两种方式都可通过 `GATEWAY_AUTH_ID` 指定授权的 `auth-id`，通过 `GATEWAY_OPERATOR` 和 `GATEWAY_WEIXIN_BLONGS_ID` 指定操作人和项目归属。每次上游请求生成独立的 `client_request_id`。可选的 `GATEWAY_MODEL_NAME` 用于指定 Codex 看到的模型名，默认 `gateway`。上游实际使用的模型由 `GATEWAY_CODE` 选定。
 
-调用方继续使用 `/v1/chat`。Codex 将 Responses 输入发给容器内仅监听回环地址的适配器，适配器将文本历史和工具调用转换为朱雀的 `prompts`、`tools`，向配置地址发送 `code`、`protocol: "responses"`、`raw_result: true` 和 `stream: true`。即使调用方选择普通 JSON，适配器仍从朱雀读取 SSE，由 Agent 汇总最终回复。朱雀模式支持文本与函数工具，保留 MCP 工具命名空间和调用关联 ID。朱雀的历史字段可承载文本和工具记录，模型内部 reasoning 条目会被略过。
+调用方继续使用 `/v1/chat`。Codex 将 Responses 输入发给容器内仅监听回环地址的适配器，适配器将文本历史和工具调用转换为业务网关的 `prompts`、`tools`，向配置地址发送 `code`、`protocol: "responses"`、`raw_result: true` 和 `stream: true`。即使调用方选择普通 JSON，适配器仍从业务网关读取 SSE，由 Agent 汇总最终回复。业务网关模式支持文本与函数工具，保留 MCP 工具命名空间和调用关联 ID。业务网关的历史字段可承载文本和工具记录，模型内部 reasoning 条目会被略过。
 
 ## 发送任务与续聊
 
@@ -101,6 +101,21 @@ curl -N http://127.0.0.1:8000/v1/chat \
 - 云部署默认使用只读沙箱，关闭 Shell 工具。业务动作由注册的 MCP 工具执行。部署时保持一个服务实例、一个 Uvicorn worker，适用于共用一个访问密钥的受信任业务方。
 
 ## 会话与排查
+
+### 旧版网关升级
+
+通过业务 code 调用 toText 的部署，将原 `.env` 中的模式改为 `gateway`，业务网关变量前缀统一改为 `GATEWAY_`，保留原地址和凭证值。曾使用 `MODEL_NAME` 指定业务网关显示名称的，改填 `GATEWAY_MODEL_NAME`。直接连接标准 Responses 接口的部署使用 `standard` 和原有的 `MODEL_*` 配置。
+
+需要继续使用旧 `thread_id` 时，先运行 `docker compose stop agent` 并备份数据卷，然后用 `docker compose build agent` 构建新镜像。按原接入方式执行下表中的命令。
+
+| 原接入方式 | 会话迁移命令 |
+| --- | --- |
+| 业务网关 | `docker compose run --rm --no-deps agent python -m agent.migrate_sessions gateway '原业务网关目录名'`。将占位符替换为原目录名，可用 `docker compose run --rm --no-deps agent ls /data/codex` 查看 |
+| 标准 Responses 接口 | `docker compose run --rm --no-deps agent python -m agent.migrate_sessions standard` |
+
+迁移会修正 SQLite 索引中的提供方标识。业务网关还会迁移会话目录和索引中的绝对路径。执行 `docker compose up -d agent` 后即可用原会话 ID 续聊。
+
+### 常见问题
 
 | 现象 | 行为与处理 |
 | --- | --- |

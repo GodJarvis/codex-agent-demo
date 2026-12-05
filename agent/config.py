@@ -29,13 +29,13 @@ def http_url(name: str) -> str:
     return value
 
 
-def gateway_overrides() -> list[str]:
+def standard_overrides() -> list[str]:
     base_url = http_url("MODEL_BASE_URL")
     if urlsplit(base_url).path.endswith("/responses"):
         raise ValueError("MODEL_BASE_URL 应为 HTTP(S) API 前缀，例如 https://gateway.example.com/v1")
-    provider = "model_providers.gateway"
+    provider = "model_providers.standard"
     overrides = [
-        f'{provider}.name="Agent gateway"',
+        f'{provider}.name="Standard Responses"',
         f"{provider}.base_url={json.dumps(base_url, ensure_ascii=False)}",
         f'{provider}.wire_api="responses"',
     ]
@@ -45,33 +45,33 @@ def gateway_overrides() -> list[str]:
 
 
 @dataclass(frozen=True)
-class PhoenixConfig:
+class GatewayConfig:
     url: str
     code: str = field(repr=False)
     headers: dict[str, str] = field(repr=False)
     context: dict = field(repr=False)
 
     @classmethod
-    def load(cls) -> "PhoenixConfig":
+    def load(cls) -> "GatewayConfig":
         headers = {}
         context = {}
-        for key, name in (("system", "PHOENIX_SYSTEM"), ("operator", "PHOENIX_OPERATOR")):
+        for key, name in (("system", "GATEWAY_SYSTEM"), ("operator", "GATEWAY_OPERATOR")):
             if value := os.getenv(name):
                 context[key] = value
-        if belongs := os.getenv("PHOENIX_WEIXIN_BLONGS_ID"):
+        if belongs := os.getenv("GATEWAY_WEIXIN_BLONGS_ID"):
             context["extra_json"] = {"weixin_blongs_id": int(belongs)}
-        if auth_id := os.getenv("PHOENIX_AUTH_ID"):
+        if auth_id := os.getenv("GATEWAY_AUTH_ID"):
             headers["auth-id"] = auth_id
-        if api_key := os.getenv("PHOENIX_API_KEY"):
-            system = required("PHOENIX_SYSTEM")
+        if api_key := os.getenv("GATEWAY_API_KEY"):
+            system = required("GATEWAY_SYSTEM")
             context["system"] = system
             headers.update({"x-api-key": api_key, "x-system-id": system})
-        elif stream_id := os.getenv("PHOENIX_STREAM_ID"):
-            headers.update({"x-system-id": "phoenix", "x-stream-id": stream_id})
-        url = http_url("PHOENIX_URL")
+        elif stream_id := os.getenv("GATEWAY_STREAM_ID"):
+            headers.update({"x-system-id": required("GATEWAY_SYSTEM_ID"), "x-stream-id": stream_id})
+        url = http_url("GATEWAY_URL")
         if not urlsplit(url).path:
             url += "/ai/v1/toText"
-        return cls(url, required("PHOENIX_CODE"), headers, context)
+        return cls(url, required("GATEWAY_CODE"), headers, context)
 
 
 @dataclass(frozen=True)
@@ -81,39 +81,37 @@ class Settings:
     model: str | None
     instructions: str
     runtime: CodexConfig = field(repr=False)
-    phoenix: PhoenixConfig | None = None
+    gateway: GatewayConfig | None = None
 
     @classmethod
     def load(cls) -> "Settings":
         mode = os.getenv("CODEX_AUTH_MODE", "standard").strip().lower()
         api_key = required("AGENT_API_KEY").encode()
         home = Path(os.getenv("CODEX_HOME", ".agent-data/codex")).resolve()
-        phoenix = None
+        gateway = None
         if mode == "chatgpt":
             provider = "openai"
             model = os.getenv("CHATGPT_MODEL", "").strip() or None
-            # 订阅凭证和会话单独保存，旧网关部署继续使用原目录。
             home = home / "chatgpt"
             overrides = ['cli_auth_credentials_store="file"']
-        elif mode in {"standard", "gateway"}:
-            # 已保存的 Codex 会话使用原 provider ID。
-            provider = "gateway"
+        elif mode == "standard":
+            provider = "standard"
             model = required("MODEL_NAME")
-            overrides = gateway_overrides()
-        elif mode == "phoenix-gateway":
-            provider = "phoenix-gateway"
+            overrides = standard_overrides()
+        elif mode == "gateway":
+            provider = "gateway"
             home = home / provider
-            phoenix = PhoenixConfig.load()
-            model = os.getenv("MODEL_NAME") or "phoenix-gateway"
+            gateway = GatewayConfig.load()
+            model = os.getenv("GATEWAY_MODEL_NAME") or "gateway"
             overrides = [
-                'model_providers.phoenix-gateway.name="Phoenix Gateway"',
-                'model_providers.phoenix-gateway.wire_api="responses"',
-                'model_providers.phoenix-gateway.env_key="CODEX_PHOENIX_RELAY_TOKEN"',
-                'model_providers.phoenix-gateway.request_max_retries=0',
-                'model_providers.phoenix-gateway.stream_max_retries=0',
+                'model_providers.gateway.name="Business Gateway"',
+                'model_providers.gateway.wire_api="responses"',
+                'model_providers.gateway.env_key="GATEWAY_RELAY_TOKEN"',
+                'model_providers.gateway.request_max_retries=0',
+                'model_providers.gateway.stream_max_retries=0',
             ]
         else:
-            raise ValueError("CODEX_AUTH_MODE 必须是 chatgpt、standard 或 phoenix-gateway")
+            raise ValueError("CODEX_AUTH_MODE 必须是 chatgpt、standard 或 gateway")
         workspace = Path(os.getenv("AGENT_WORKSPACE", ".agent-data/workspace")).resolve()
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
@@ -129,8 +127,8 @@ class Settings:
             'mcp_servers.business.required=true',
         ])
         env = {"CODEX_HOME": str(home), "AGENT_API_KEY": ""}
-        env.update({name: "" for name in ("PHOENIX_CODE", "PHOENIX_API_KEY", "PHOENIX_STREAM_ID")})
-        if mode in {"chatgpt", "phoenix-gateway"}:
+        env.update({name: "" for name in ("GATEWAY_CODE", "GATEWAY_API_KEY", "GATEWAY_STREAM_ID")})
+        if mode in {"chatgpt", "gateway"}:
             env["MODEL_API_KEY"] = ""
         runtime = CodexConfig(
             cwd=str(workspace),
@@ -141,4 +139,4 @@ class Settings:
             "你是通用任务助手。按用户的语言回答，结合对话上下文完成任务。"
             "需要外部事实时使用可用工具，依据实际返回值作答。"
         )
-        return cls(api_key, provider, model, instructions, runtime, phoenix)
+        return cls(api_key, provider, model, instructions, runtime, gateway)
